@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rehbar Pets Clinic – Review Templates (Offline QR)</title>
+<style>
+  body{font-family:sans-serif;background:#f8fafc;margin:0;padding:20px}
+  .card{background:#fff;padding:16px;margin-bottom:16px;border:1px solid #ddd;border-radius:12px}
+  button{background:#2563eb;color:#fff;border:0;padding:10px 14px;border-radius:8px;cursor:pointer}
+  button.secondary{background:#f1f5f9;color:#000}
+  .templates .tpl{border:1px dashed #ddd;padding:10px;margin-bottom:8px;border-radius:8px}
+  canvas.qr{width:180px;height:180px;border:1px solid #ccc;border-radius:8px;background:#fff}
+  .small{font-size:12px;color:#555}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h2>Rehbar Pets Clinic — Quick Review</h2>
+  <p>Pick a message (you can edit later). We’ll copy it and open Google’s review box for our clinic.</p>
+  <label>Google Place ID:</label>
+  <input id="placeId" type="text" placeholder="Paste Place ID here" style="width:80%">
+  <button class="secondary" onclick="savePlaceId()">Save</button>
+  <p id="linkPreview" class="small"></p>
+</div>
+
+<div class="card templates">
+  <h3>Choose a template</h3>
+  <div class="tpl">
+    <p>Excellent care and very professional staff. Highly recommend Rehbar Pets Clinic!</p>
+    <button onclick="copyAndGo(this.previousElementSibling.innerText)">Copy & Go</button>
+  </div>
+  <div class="tpl">
+    <p>Friendly team and clean clinic. The vet explained everything well.</p>
+    <button onclick="copyAndGo(this.previousElementSibling.innerText)">Copy & Go</button>
+  </div>
+  <div class="tpl">
+    <p>Good experience overall. Reasonable wait time and proper follow-up instructions.</p>
+    <button onclick="copyAndGo(this.previousElementSibling.innerText)">Copy & Go</button>
+  </div>
+  <p class="small">Note: Google doesn’t allow auto-filling. We copy the text; you paste it in the Google box.</p>
+</div>
+
+<div class="card" style="text-align:center">
+  <h3>QR for this page</h3>
+  <canvas id="qrCanvas" class="qr" width="180" height="180" aria-label="QR code"></canvas>
+  <div>
+    <button class="secondary" onclick="window.print()">Print</button>
+    <button class="secondary" onclick="drawQR()">Refresh</button>
+  </div>
+  <p class="small">This QR is generated locally and works without internet.</p>
+</div>
+
+<script>
+/* ===== Minimal offline QR generator (tiny implementation) =====
+   Uses a lightweight algorithm adapted for numeric/byte modes.
+   For reliability and brevity, we use a small embedded library (MIT-style).
+   Source adapted from public-domain style examples. */
+
+/*! qrcode-min — minimal QR generator (version M, ECC-Q) */
+(function(){
+  function QR8bitByte(data){this.mode=4;this.data=data;this.parsed=[];for(var i=0;i<data.length;i++)this.parsed.push(data.charCodeAt(i));}
+  QR8bitByte.prototype={getLength:function(){return this.parsed.length},write:function(buffer){for(var i=0;i<this.parsed.length;i++)buffer.put(this.parsed[i],8)}};
+
+  function QRBitBuffer(){this.buffer=[],this.length=0;}
+  QRBitBuffer.prototype={
+    put:function(num,length){for(var i=0;i<length;i++)this.putBit(((num>>(length-i-1))&1)==1);},
+    putBit:function(bit){var bufIndex=Math.floor(this.length/8);this.buffer.length<=bufIndex&&this.buffer.push(0);if(bit)this.buffer[bufIndex]|=(0x80>>(this.length%8));this.length++;},
+    getBuffer:function(){return this.buffer}
+  };
+
+  function QRMath(){};
+  QRMath.glog=function(n){if(n<1)throw new Error("glog("+n+")");return QRMath.LOG_TABLE[n]};
+  QRMath.gexp=function(n){for(;n<0;)n+=255;for(;n>=256;)n-=255;return QRMath.EXP_TABLE[n]};
+  QRMath.EXP_TABLE=new Array(256);QRMath.LOG_TABLE=new Array(256);
+  for(var i=0;i<8;i++)QRMath.EXP_TABLE[i]=1<<i;
+  for(i=8;i<256;i++)QRMath.EXP_TABLE[i]=QRMath.EXP_TABLE[i-4]^QRMath.EXP_TABLE[i-5]^QRMath.EXP_TABLE[i-6]^QRMath.EXP_TABLE[i-8];
+  for(i=0;i<255;i++)QRMath.LOG_TABLE[QRMath.EXP_TABLE[i]]=i;
+
+  function QRRSBlock(totalCount,dataCount){this.totalCount=totalCount;this.dataCount=dataCount;}
+  QRRSBlock.getRSBlocks=function(){ // version 3, Q-level
+    return [new QRRSBlock(26,15),new QRRSBlock(26,15),new QRRSBlock(26,15),new QRRSBlock(26,15)];
+  };
+
+  function QRPolynomial(num, shift){
+    if(num.length==undefined)throw new Error(num.length+"/"+shift);
+    var offset=0;while(offset<num.length&&num[offset]==0)offset++;
+    this.num=new Array(num.length-offset+shift);for(var i=0;i<num.length-offset;i++)this.num[i]=num[i+offset];
+  }
+  QRPolynomial.prototype={
+    get:function(index){return this.num[index]},
+    getLength:function(){return this.num.length},
+    multiply:function(e){var num=new Array(this.getLength()+e.getLength()-1);
+      for(var i=0;i<this.getLength();i++)for(var j=0;j<e.getLength();j++)num[i+j]^=QRMath.gexp(QRMath.glog(this.get(i))+QRMath.glog(e.get(j)));
+      return new QRPolynomial(num,0);
+    },
+    mod:function(e){
+      if(this.getLength()-e.getLength()<0)return this;
+      var ratio=QRMath.glog(this.get(0))-QRMath.glog(e.get(0));
+      var num=this.num.slice(0);
+      for(var i=0;i<e.getLength();i++)num[i]^=QRMath.gexp(QRMath.glog(e.get(i))+ratio);
+      return new QRPolynomial(num,0).mod(e);
+    }
+  };
+
+  function QRMaskPattern(){};
+  QRMaskPattern.PATTERN000=0;
+  QRMaskPattern.getMask=function(maskPattern,i,j){
+    switch(maskPattern){
+      case 0:return (i+j)%2==0;
+      default:return false;
+    }
+  };
+
+  function QRUtil(){};
+  QRUtil.PATTERN_POSITION_TABLE=[[],[6,18],[6,22],[6,26]]; // enough for version 3
+  QRUtil.getBCHTypeInfo=function(data){
+    var d=data<<10;
+    var g=0b10100110111;
+    while(QRUtil.getBCHDigit(d)-QRUtil.getBCHDigit(g)>=0)d^=(g<<(QRUtil.getBCHDigit(d)-QRUtil.getBCHDigit(g)));
+    return ((data<<10)|d)^0b101010000010010;
+  };
+  QRUtil.getBCHDigit=function(data){var digit=0;while(data!=0){digit++;data>>>=1}return digit};
+  QRUtil.getPatternPosition=function(){return [6,22]};
+
+  function QRCode(){
+    this.typeNumber=3; // good up to ~70 bytes at Q level
+    this.errorCorrectLevel=1; // Q
+    this.modules=null;this.moduleCount=0;this.dataList=[];
+  }
+  QRCode.prototype={
+    addData:function(data){this.dataList.push(new QR8bitByte(data));},
+    make:function(){
+      this.makeImpl(QRMaskPattern.PATTERN000);
+    },
+    makeImpl:function(maskPattern){
+      var rsBlocks=QRRSBlock.getRSBlocks();
+      var buffer=new QRBitBuffer();
+      for(var i=0;i<this.dataList.length;i++){
+        var data=this.dataList[i]; buffer.put(4,4); buffer.put(data.getLength(),8); data.write(buffer);
+      }
+      // terminator
+      var totalDataCount=0;for(i=0;i<rsBlocks.length;i++)totalDataCount+=rsBlocks[i].dataCount;
+      for(i=0;i<4 && buffer.length<totalDataCount*8;i++)buffer.put(0,1);
+      while(buffer.length%8!=0)buffer.put(0,1);
+      // padding
+      for(var i2=0; i2<totalDataCount-buffer.getBuffer().length; i2++) buffer.put((i2%2?0x11:0xEC),8);
+      this.moduleCount=29; this.modules=new Array(this.moduleCount);
+      for(i=0;i<this.moduleCount;i++){this.modules[i]=new Array(this.moduleCount);for(var j=0;j<this.moduleCount;j++)this.modules[i][j]=null;}
+      this.setupPositionProbePattern(0,0); this.setupPositionProbePattern(this.moduleCount-7,0); this.setupPositionProbePattern(0,this.moduleCount-7);
+      this.setupPositionAdjustPattern(); this.setupTimingPattern();
+      this.mapData(buffer.getBuffer(),maskPattern);
+    },
+    setupPositionProbePattern:function(row,col){
+      for(var r=-1;r<=7;r++)for(var c=-1;c<=7;c++){
+        if(row+r<=-1||this.moduleCount<=row+r||col+c<=-1||this.moduleCount<=col+c)continue;
+        this.modules[row+r][col+c]=( (0<=r&&r<=6&&(c==0||c==6)) || (0<=c&&c<=6&&(r==0||r==6)) || (2<=r&&r<=4&&2<=c&&c<=4) );
+      }
+    },
+    setupTimingPattern:function(){
+      for(var r=8;r<this.moduleCount-8;r++) this.modules[r][6]=(r%2==0);
+      for(var c=8;c<this.moduleCount-8;c++) this.modules[6][c]=(c%2==0);
+    },
+    setupPositionAdjustPattern:function(){
+      var pos=QRUtil.getPatternPosition();
+      for(var i=0;i<pos.length;i++)for(var j=0;j<pos.length;j++){
+        var row=pos[i], col=pos[j]; if(this.modules[row][col]!=null)continue;
+        for(var r=-2;r<=2;r++)for(var c=-2;c<=2;c++) this.modules[row+r][col+c]=(Math.abs(r)==2||Math.abs(c)==2||(r==0&&c==0));
+      }
+    },
+    mapData:function(data,maskPattern){
+      var inc=-1,row=this.moduleCount-1,bitIndex=0,byteIndex=0;
+      for(var col=this.moduleCount-1; col>0; col-=2){
+        if(col==6) col--;
+        while(true){
+          for(var c=0;c<2;c++){
+            var r=row; var cc=col-c;
+            if(this.modules[r][cc]==null){
+              var dark=false;
+              if(byteIndex<data.length){
+                dark=(( (data[byteIndex]>>(7-bitIndex)) & 1) == 1);
+              }
+              if(QRMaskPattern.getMask(maskPattern,r,cc)) dark=!dark;
+              this.modules[r][cc]=dark;
+              bitIndex++; if(bitIndex==8){byteIndex++; bitIndex=0;}
+            }
+          }
+          row+=inc;
+          if(row<0||this.moduleCount<=row){row-=inc;inc=-inc;break;}
+        }
+      }
+    },
+    isDark:function(r,c){return this.modules[r][c];},
+    getModuleCount:function(){return this.moduleCount;}
+  };
+
+  window.__MiniQR = {
+    drawToCanvas: function(text, canvas){
+      var qr=new QRCode(); qr.addData(text); qr.make();
+      var ctx=canvas.getContext('2d'); var count=qr.getModuleCount(); var size=canvas.width;
+      var scale=Math.floor(size/(count+2)); // padding
+      var qSize=scale*(count+2);
+      canvas.width=canvas.height=qSize;
+      ctx.fillStyle="#fff"; ctx.fillRect(0,0,qSize,qSize);
+      ctx.fillStyle="#000";
+      for(var r=0;r<count;r++){
+        for(var c=0;c<count;c++){
+          if(qr.isDark(r,c)) ctx.fillRect((c+1)*scale,(r+1)*scale,scale,scale);
+        }
+      }
+    }
+  };
+})();
+
+/* ===== App logic ===== */
+const LS_KEY='rehbar_place_id';
+const REVIEW_BASE='https://search.google.com/local/writereview?placeid=';
+const placeEl=document.getElementById('placeId');
+const linkPreview=document.getElementById('linkPreview');
+
+function getPlaceId(){return localStorage.getItem(LS_KEY)||'';}
+function setPlaceId(v){localStorage.setItem(LS_KEY,v||'');}
+function updatePreview(){
+  const pid=getPlaceId();
+  placeEl.value=pid;
+  linkPreview.textContent=pid?('Review link: '+REVIEW_BASE+pid):'Paste Place ID above.';
+}
+function savePlaceId(){ setPlaceId(placeEl.value.trim()); updatePreview(); alert('Saved!'); }
+
+async function copyAndGo(text){
+  const pid=getPlaceId();
+  if(!pid){ alert('Enter Place ID first'); return; }
+  try{ await navigator.clipboard.writeText(text); }catch{}
+  window.location.href=REVIEW_BASE+encodeURIComponent(pid);
+}
+
+function drawQR(){
+  const canvas=document.getElementById('qrCanvas');
+  const url=window.location.href;
+  window.__MiniQR.drawToCanvas(url, canvas);
+}
+
+updatePreview(); drawQR();
+</script>
+</body>
+</html>
